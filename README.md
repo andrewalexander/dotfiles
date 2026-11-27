@@ -25,6 +25,13 @@ make sync
 home-manager switch
 ```
 
+On the framework, once, before the first switch (plasma.nix installs Sidra
+from it):
+```
+nix-channel --add https://github.com/wimpysworld/sidra/archive/latest.tar.gz sidra
+nix-channel --update sidra
+```
+
 ## Keeping system configs in sync
 
 Edit the repo copy, then `make sync`. It picks the machine by hostname and

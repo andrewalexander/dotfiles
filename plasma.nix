@@ -1,16 +1,37 @@
-{ config, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   # plasma-manager lets us manage KDE settings declaratively. Fetched
   # unpinned; add a `ref`/`rev` here if we ever need reproducibility.
   plasma-manager = builtins.fetchTarball "https://github.com/nix-community/plasma-manager/archive/trunk.tar.gz";
+
+  # Sidra, an Apple Music client, from the `sidra` channel (see README). The
+  # repo is a flake; its nix/linux.nix is plain callPackage, and the version
+  # (which picks the release .deb) comes from package.json.
+  sidra = pkgs.callPackage <sidra/nix/linux.nix> {
+    version = (lib.importJSON <sidra/package.json>).version;
+  };
 in
 {
   imports = [
     "${plasma-manager}/modules"
   ];
 
-  # The framework's KDE settings. `make sync` copies this next to home.nix,
-  # which imports it when it's there.
+  # The framework's KDE settings and desktop apps. `make sync` copies this
+  # next to home.nix, which imports it when it's there.
+
+  home.packages = [ sidra ];
+
+  # Sidra's .desktop lists only `Categories=Audio;`, with no main category,
+  # so KDE files it under Lost & Found. This copy in ~/.local/share shadows
+  # the packaged one and adds AudioVideo, which puts it under Multimedia.
+  xdg.dataFile."applications/sidra.desktop".text =
+    builtins.replaceStrings [ "Categories=Audio;" ] [ "Categories=AudioVideo;Audio;Player;" ]
+      (builtins.readFile "${sidra}/share/applications/sidra.desktop");
 
   # KDE Plasma settings, managed declaratively.
   programs.plasma = {
