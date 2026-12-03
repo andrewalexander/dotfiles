@@ -27,8 +27,8 @@ let
       "0zwgzcgqpka6wzy57lknwh7nkn5g3qz5x5wglqz55h38pi1psmzg"
     );
   jellyfinSrc =
-    private.jellyfinSrc or (github "ye-olde-jellyfin" "ce61ebf262bf049817e1d4bd45ed3e1bf0b622ee"
-      "11vxnymj7n99v1kqdwk6z0dkv7qbhghkp885d43xg201ghjkvbkh"
+    private.jellyfinSrc or (github "ye-olde-jellyfin" "ac58416154f7f1e25aa6af5c21ec25a48b218d97"
+      "03ridd926czdhzrcz26d083zsmrn2lkgh2jn3v3j23m45hg881k6"
     );
 
   # WebDAV: Caddy on the LAN ports, the server itself on localhost.
@@ -210,6 +210,9 @@ in
   services.mediaStack.lidarr = {
     enable = true;
     musicDir = "/mnt/big-boi/Music";
+    # Root-only: the API key and the UI login (ye-olde-jellyfin's runbook).
+    environmentFile = "/var/lib/secrets/lidarr.env";
+    credentialsFile = "/var/lib/secrets/lidarr-login.json";
   };
 
   # WebDAV for big-boi, from the LAN and the tailnet only: Finder's ⌘K
@@ -334,24 +337,27 @@ in
     if config.networking.nftables.enable then
       {
         extraInputRules = ''
-          ip saddr { ${lib.concatStringsSep ", " private.lans} } tcp dport { ${lib.concatMapStringsSep ", " toString webdavPorts} } accept
+          ip saddr { ${lib.concatStringsSep ", " private.lans} } tcp dport { ${
+            lib.concatMapStringsSep ", " toString webdavPorts
+          } } accept
         '';
       }
     else
       {
-        extraCommands = lib.concatMapStrings (
-          lan:
-          lib.concatMapStrings (port: ''
-            iptables -I nixos-fw -p tcp -s ${lan} --dport ${toString port} -j nixos-fw-accept
-          '') webdavPorts
-        ) private.lans
-        + ''
-          iptables -N https-limit 2>/dev/null || iptables -F https-limit
-          ${lib.concatMapStrings (lan: "iptables -A https-limit -s ${lan} -j RETURN\n") private.lans}
-          iptables -A https-limit -m hashlimit --hashlimit-mode srcip --hashlimit-name https \
-            --hashlimit-above ${toString httpsLimit.rate}/sec --hashlimit-burst ${toString httpsLimit.burst} -j DROP
-          iptables -I nixos-fw -p tcp --dport 443 --syn -j https-limit
-        '';
+        extraCommands =
+          lib.concatMapStrings (
+            lan:
+            lib.concatMapStrings (port: ''
+              iptables -I nixos-fw -p tcp -s ${lan} --dport ${toString port} -j nixos-fw-accept
+            '') webdavPorts
+          ) private.lans
+          + ''
+            iptables -N https-limit 2>/dev/null || iptables -F https-limit
+            ${lib.concatMapStrings (lan: "iptables -A https-limit -s ${lan} -j RETURN\n") private.lans}
+            iptables -A https-limit -m hashlimit --hashlimit-mode srcip --hashlimit-name https \
+              --hashlimit-above ${toString httpsLimit.rate}/sec --hashlimit-burst ${toString httpsLimit.burst} -j DROP
+            iptables -I nixos-fw -p tcp --dport 443 --syn -j https-limit
+          '';
         extraStopCommands = ''
           iptables -D nixos-fw -p tcp --dport 443 --syn -j https-limit 2>/dev/null || true
           iptables -F https-limit 2>/dev/null || true
@@ -412,6 +418,7 @@ in
     pkgs.home-manager
     pkgs.jellyfin
     pkgs.vlc
+    pkgs.openssl
   ];
 
   # This option defines the first version of NixOS you have installed on this particular machine,
