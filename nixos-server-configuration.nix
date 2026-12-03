@@ -56,7 +56,8 @@ let
   # The only folders on big-boi WebDAV can reach; anything not listed doesn't
   # exist for it. The names are in the private file.
   webdavFolders = private.webdavFolders;
-  webdavPaths = map (f: "/mnt/big-boi/${f}") webdavFolders;
+  # Quoted, because systemd splits these settings on spaces.
+  webdavPaths = map (f: ''"/mnt/big-boi/${f}"'') webdavFolders;
   # 443's per-source limit on new connections, for bursts faster than the
   # guard's polling. The LANs are exempt.
   httpsLimit = {
@@ -267,6 +268,25 @@ in
         "AF_INET6"
         "AF_UNIX"
       ];
+      CapabilityBoundingSet = "";
+      SystemCallFilter = [
+        "@system-service"
+        "~@privileged"
+      ];
+      SystemCallArchitectures = "native";
+      MemoryDenyWriteExecute = true;
+      ProtectKernelTunables = true;
+      ProtectKernelModules = true;
+      ProtectKernelLogs = true;
+      ProtectControlGroups = true;
+      ProtectClock = true;
+      ProtectHostname = true;
+      ProtectProc = "invisible";
+      RestrictNamespaces = true;
+      RestrictRealtime = true;
+      RestrictSUIDSGID = true;
+      LockPersonality = true;
+      RemoveIPC = true;
     };
   };
   services.caddy.virtualHosts = {
