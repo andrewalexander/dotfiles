@@ -12,6 +12,7 @@ let
     "discord"
     "sublimetext4"
     "claude-code"
+    "1password"
   ];
   allowUnfreePredicate = pkg: builtins.elem (lib.getName pkg) allowedUnfree;
 
@@ -130,6 +131,8 @@ in
     pkgs.exfatprogs
     pkgs.krita
     pkgs.pinta
+    pkgs._1password-gui
+    pkgs.kdePackages.kdeconnect-kde
 
     # iReal Pro, packaged from the vendor .deb in pkgs/irealpro. Imported with
     # `inherit pkgs` rather than callPackage because the expression takes a
