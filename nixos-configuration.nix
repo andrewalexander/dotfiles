@@ -43,14 +43,23 @@ in
   # Kernel side looked healthy - bound to hid-multitouch, not runtime
   # suspended, not inhibited, no i2c-hid errors - and a transport rebind
   # (same mechanism as fix-touch, touchpad only) restored it. So rebind it
-  # unconditionally on every resume. Runs from post-resume.service, which
-  # covers both suspend and hibernate. Harmless when the touchpad is fine,
-  # but it also hides whether the fault still happens - drop this to re-test.
+  # unconditionally on every resume. Runs as the ExecStop of
+  # sleep-actions.service, which covers both suspend and hibernate. Harmless
+  # when the touchpad is fine, but it also hides whether the fault still
+  # happens - drop this to re-test.
+  #
+  # 2026-12-03: same fault after two suspends 20s apart, even though this
+  # rebind ran. It fired within a second of waking and the touchpad's bus
+  # logged "i2c_designware i2c_designware.2: spurious STOP detected" (never
+  # seen before); libinput then got no events from the touchpad at all. A
+  # manual rebind with a 3s gap fixed it cleanly. So give the bus time to
+  # settle before unbinding, and leave a longer gap before binding again.
   powerManagement.resumeCommands = ''
     d=/sys/bus/i2c/drivers/i2c_hid_acpi
+    sleep 2
     if [ -e "$d/i2c-PIXA3854:00" ]; then
       echo -n i2c-PIXA3854:00 > "$d/unbind" || true
-      sleep 1
+      sleep 3
     fi
     echo -n i2c-PIXA3854:00 > "$d/bind" || true
   '';
