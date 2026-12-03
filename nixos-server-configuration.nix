@@ -30,6 +30,39 @@ let
     private.jellyfinSrc or (github "ye-olde-jellyfin" "ebaf92f60e28ff72fdcac8d5ea07a47aee611078"
       "1a2ny388xzbj99p6j8qws1am9jnblhzfnp4br5mnzpvs4w69rjik"
     );
+
+  # WebDAV: Caddy on the LAN ports, the server itself on localhost.
+  webdavLanPort = 8088;
+  webdavTlsPort = 8443; # only with private.webdavDomain
+  webdavPort = 8089;
+  webdavPorts = [ webdavLanPort ] ++ lib.optional (private ? webdavDomain) webdavTlsPort;
+  # Both sites: drop anything not from `lans`, before it reaches the server.
+  webdavSite = {
+    logFormat = config.services.dnscount.caddyLog.format;
+    extraConfig = ''
+      @notlan not remote_ip ${lib.concatStringsSep " " private.lans}
+      abort @notlan
+      reverse_proxy 127.0.0.1:${toString webdavPort}
+    '';
+  };
+  hasWebdavDomain = private ? webdavDomain;
+  # What the internet gets for the name on 443: one static page and the counter.
+  # The repo copy says @domain@; the name itself stays in the private file.
+  webdavPublicSite = pkgs.runCommand "webdav-site" { } ''
+    cp -r ${./sites/webdav} $out
+    chmod -R u+w $out
+    substituteInPlace $out/index.html --replace-fail @domain@ ${lib.escapeShellArg private.webdavDomain}
+  '';
+  # The only folders on big-boi WebDAV can reach; anything not listed doesn't
+  # exist for it. The names are in the private file.
+  webdavFolders = private.webdavFolders;
+  webdavPaths = map (f: "/mnt/big-boi/${f}") webdavFolders;
+  # 443's per-source limit on new connections, for bursts faster than the
+  # guard's polling. The LANs are exempt.
+  httpsLimit = {
+    rate = 20; # per second
+    burst = 60;
+  };
 in
 {
   imports = [
@@ -167,6 +200,146 @@ in
   # Without the drive, stay down rather than scan an empty library.
   systemd.services.jellyfin.unitConfig.RequiresMountsFor = [ "/mnt/big-boi" ];
 
+  # WebDAV for big-boi, from the LAN and the tailnet only: Finder's ⌘K
+  # (http://ye-olde-server:8088), iOS Files, rclone. Same shape as media.nix's
+  # LAN-only sites: the server on localhost, Caddy in front so every request
+  # lands in dnscount, and the firewall opening the port to `lans` alone.
+  # It runs in `media`, so it writes wherever the library's group can (see
+  # homelab.private.md for the chgrp). It serves webdavFolders and nothing
+  # else: see its unit below.
+  # With private.webdavDomain set, it's also on https://<webdavDomain>:8443, for
+  # clients that insist on TLS (Seedvault). The router doesn't forward 8443; the
+  # certificate is issued through the 443 forward the Jellyfin site already uses
+  # (Caddy answers the TLS-ALPN challenge there), and split-horizon DNS points
+  # the name at this host. Both ports are firewalled to `lans` and guarded alike.
+  # On 443 the name is a public page (sites/webdav: a note and dnscount's
+  # counter) that never reaches WebDAV. It's logged like every site, so the
+  # guard's jails apply, and webdav-flood below bans bursts even of 200s.
+  # Login: /var/lib/secrets/webdav.env (WEBDAV_USER=, WEBDAV_PASSWORD=).
+  services.webdav = {
+    enable = true;
+    group = "media";
+    environmentFile = "/var/lib/secrets/webdav.env";
+    settings = {
+      address = "127.0.0.1";
+      port = webdavPort;
+      behindProxy = true;
+      directory = "/mnt/big-boi";
+      permissions = "CRUD";
+      users = [
+        {
+          username = "{env}WEBDAV_USER";
+          password = "{env}WEBDAV_PASSWORD";
+        }
+      ];
+    };
+  };
+  systemd.services.webdav = {
+    # Without the drive, uploads would fill the SSD under the empty mountpoint.
+    unitConfig.RequiresMountsFor = [ "/mnt/big-boi" ];
+    serviceConfig = {
+      UMask = "0002"; # new files stay writable for the rest of `media`
+      # In this unit's mount namespace /mnt is an empty read-only tmpfs, with
+      # only webdavFolders bound back in at their own paths. Everything else on
+      # big-boi doesn't exist for the process, so no request path reaches it,
+      # and its top level is read-only.
+      TemporaryFileSystem = [ "/mnt:ro" ];
+      BindPaths = webdavPaths;
+      ProtectSystem = "strict";
+      ReadWritePaths = webdavPaths;
+      ProtectHome = true;
+      PrivateTmp = true;
+      PrivateDevices = true;
+      NoNewPrivileges = true;
+      RestrictAddressFamilies = [
+        "AF_INET"
+        "AF_INET6"
+        "AF_UNIX"
+      ];
+    };
+  };
+  services.caddy.virtualHosts = {
+    "http://:${toString webdavLanPort}" = webdavSite;
+  }
+  // lib.optionalAttrs hasWebdavDomain {
+    "${private.webdavDomain}:${toString webdavTlsPort}" = webdavSite;
+    # Unknown paths are 404s, so the 404 and probe jails count them.
+    ${private.webdavDomain} = {
+      logFormat = config.services.dnscount.caddyLog.format;
+      extraConfig = ''
+        handle /counter.svg {
+          reverse_proxy ${config.services.dnscount.serve.addr}
+        }
+        handle {
+          root * ${webdavPublicSite}
+          file_server
+        }
+      '';
+    };
+  };
+  services.dnscount.counterSites = lib.optional hasWebdavDomain private.webdavDomain;
+  # Our own name: never sent to the lookup providers. Requests are still logged.
+  services.dnscount.lookups.neverLookup = lib.optional hasWebdavDomain private.webdavDomain;
+  # The guard's jails count 404s, 401s and probe paths, not 200s. This one
+  # counts every request to the public page: a visit is about 5, so 60 in a
+  # minute is a script. Bans escalate like the guard's own; LANs are exempt.
+  services.dnscount.guard.extraJails = lib.optionalAttrs hasWebdavDomain {
+    webdav-flood = {
+      filter.Definition = {
+        failregex = ''"client_ip":"<HOST>",.*?"host":"${lib.escapeRegex private.webdavDomain}"'';
+        datepattern = ''"ts":{EPOCH}'';
+      };
+      settings = {
+        backend = "polling";
+        logpath = config.services.dnscount.caddyLog.path;
+        port = config.services.dnscount.guard.ports;
+        maxretry = 60;
+        findtime = "1m";
+        bantime = "1h";
+      };
+    };
+  };
+  networking.firewall =
+    if config.networking.nftables.enable then
+      {
+        extraInputRules = ''
+          ip saddr { ${lib.concatStringsSep ", " private.lans} } tcp dport { ${lib.concatMapStringsSep ", " toString webdavPorts} } accept
+        '';
+      }
+    else
+      {
+        extraCommands = lib.concatMapStrings (
+          lan:
+          lib.concatMapStrings (port: ''
+            iptables -I nixos-fw -p tcp -s ${lan} --dport ${toString port} -j nixos-fw-accept
+          '') webdavPorts
+        ) private.lans
+        + ''
+          iptables -N https-limit 2>/dev/null || iptables -F https-limit
+          ${lib.concatMapStrings (lan: "iptables -A https-limit -s ${lan} -j RETURN\n") private.lans}
+          iptables -A https-limit -m hashlimit --hashlimit-mode srcip --hashlimit-name https \
+            --hashlimit-above ${toString httpsLimit.rate}/sec --hashlimit-burst ${toString httpsLimit.burst} -j DROP
+          iptables -I nixos-fw -p tcp --dport 443 --syn -j https-limit
+        '';
+        extraStopCommands = ''
+          iptables -D nixos-fw -p tcp --dport 443 --syn -j https-limit 2>/dev/null || true
+          iptables -F https-limit 2>/dev/null || true
+          iptables -X https-limit 2>/dev/null || true
+        '';
+      };
+  # The same limit under nftables, in its own table so it's checked before
+  # the firewall's accepts.
+  networking.nftables.tables.https-limit = lib.mkIf config.networking.nftables.enable {
+    family = "inet";
+    content = ''
+      chain input {
+        type filter hook input priority -1; policy accept;
+        tcp dport 443 ct state new ip saddr != { ${lib.concatStringsSep ", " private.lans} } \
+          meter https-limit { ip saddr limit rate over ${toString httpsLimit.rate}/second burst ${toString httpsLimit.burst} packets } drop
+      }
+    '';
+  };
+
   services.openssh = {
     enable = true;
     openFirewall = true;
@@ -188,7 +361,7 @@ in
   # connects out, directly or through DERP relays. Tagged, so its key never
   # expires; the auth key is only needed for the first login and can be
   # deleted after: /var/lib/secrets/tailscale.key. tailscale0 isn't trusted, so
-  # the firewall opens only 22 and the `lans` ports to it, and the tailnet
+  # the firewall opens only 22, the `lans` ports and WebDAV to it, and the tailnet
   # policy narrows that to my devices.
   services.tailscale = {
     enable = true;

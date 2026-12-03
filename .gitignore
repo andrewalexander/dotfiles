@@ -13,4 +13,5 @@ result-*
 
 # this network's addresses, and its runbook (DDNS details included)
 nixos-server-private.nix
+nixos-server-private.nix.*
 homelab.private.md

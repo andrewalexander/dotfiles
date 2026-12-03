@@ -16,6 +16,8 @@ else ifeq ($(HOST),ye-olde-framework12)
 else ifeq ($(HOST),ye-olde-server)
 	sudo cp nixos-server-configuration.nix /etc/nixos/configuration.nix
 	sudo cp nixos-common.nix nixos-server-private.nix /etc/nixos/
+	sudo rm -rf /etc/nixos/sites
+	sudo cp -r sites /etc/nixos/
 	mkdir -p $(HM) && cp home.nix $(HM)/home.nix
 	rm -f $(HM)/plasma.nix
 else

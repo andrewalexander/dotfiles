@@ -20,6 +20,8 @@
     publicKey = "<server PublicKey>";
     endpoint = "<server IP>:51820";
   };
+  # The folders on the data drive WebDAV serves; nothing else exists for it.
+  webdavFolders = [ "Documents" "Music" ];
   # Optional: build from local checkouts instead of the pinned GitHub releases.
   # monitoringSrc = /home/mac/src/ye-olde-monitoring;
   # jellyfinSrc = /home/mac/src/ye-olde-jellyfin;
