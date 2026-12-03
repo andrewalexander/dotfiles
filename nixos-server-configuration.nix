@@ -27,8 +27,8 @@ let
       "0zwgzcgqpka6wzy57lknwh7nkn5g3qz5x5wglqz55h38pi1psmzg"
     );
   jellyfinSrc =
-    private.jellyfinSrc or (github "ye-olde-jellyfin" "ebaf92f60e28ff72fdcac8d5ea07a47aee611078"
-      "1a2ny388xzbj99p6j8qws1am9jnblhzfnp4br5mnzpvs4w69rjik"
+    private.jellyfinSrc or (github "ye-olde-jellyfin" "ce61ebf262bf049817e1d4bd45ed3e1bf0b622ee"
+      "11vxnymj7n99v1kqdwk6z0dkv7qbhghkp885d43xg201ghjkvbkh"
     );
 
   # WebDAV: Caddy on the LAN ports, the server itself on localhost.
@@ -72,6 +72,7 @@ in
     "${jellyfinSrc}/nix/vpn-netns.nix"
     "${jellyfinSrc}/nix/wifi-watchdog.nix"
     "${jellyfinSrc}/nix/media.nix"
+    "${jellyfinSrc}/nix/lidarr.nix"
   ]
   # Host-only modules, kept in nixos-server-private.nix.
   ++ (private.imports or [ ]);
@@ -82,6 +83,8 @@ in
   services.vpnNamespace = {
     inherit (private.mullvad) address publicKey endpoint;
     downloadDir = "/mnt/big-boi/Downloads";
+    # Unfinished downloads stay out of Downloads, so Lidarr only sees whole ones.
+    incompleteDir = "/mnt/big-boi/Downloads/.incomplete";
     transmissionCredentialsFile = "/var/lib/secrets/transmission.json";
   };
 
@@ -199,6 +202,14 @@ in
   };
   # Without the drive, stay down rather than scan an empty library.
   systemd.services.jellyfin.unitConfig.RequiresMountsFor = [ "/mnt/big-boi" ];
+
+  # Lidarr on http://ye-olde-server:8686 (LAN and tailnet). It copies finished
+  # albums from Downloads into the library Jellyfin already scans; its UI
+  # settings are in ye-olde-jellyfin's docs/runbook.md.
+  services.mediaStack.lidarr = {
+    enable = true;
+    musicDir = "/mnt/big-boi/Music";
+  };
 
   # WebDAV for big-boi, from the LAN and the tailnet only: Finder's ⌘K
   # (http://ye-olde-server:8088), iOS Files, rclone. Same shape as media.nix's
